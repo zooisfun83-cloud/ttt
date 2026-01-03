@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>프로페셔널 도표 아키텍트</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+KR:wght@400;500;700;900&display=swap');
+        
+        body {
+            font-family: 'Inter', 'Noto Sans KR', sans-serif;
+            background-color: #f8fafc;
+            color: #1e293b;
+            margin: 0;
+            padding: 0;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* 깔끔한 미니멀 카드 */
+        .glass-panel {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
+        }
+
+        /* 도표 구조화 */
+        .table-container {
+            width: 100%;
+            overflow-x: auto;
+            border-radius: 8px;
+            border: 1px solid #cbd5e1;
+        }
+
+        .main-table {
+            border-collapse: collapse;
+            width: 100%;
+            table-layout: fixed; /* 고정 너비 레이아웃 */
+            background: #fff;
+        }
+
+        .main-table th, .main-table td {
+            border: 1px solid #e2e8f0;
+            position: relative;
+            padding: 0;
+        }
+
+        .main-table th {
+            background-color: #f1f5f9;
+            color: #475569;
+            font-size: 13px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        /* 자동 줄바꿈 텍스트 영역 */
+        .auto-expand-textarea {
+            width: 100%;
+            min-height: 60px;
+            padding: 12px;
+            border: none;
+            outline: none;
+            resize: none;
+            background: transparent;
+            font-size: 15px;
+            line-height: 1.6;
+            text-align: center;
+            display: block;
+            word-break: break-all; /* 단어가 길어도 자동 줄바꿈 */
+            white-space: pre-wrap; /* 엔터 및 공백 유지 */
+        }
+
+        .auto-expand-textarea:focus {
+            background-color: #fdfdfd;
+            box-shadow: inset 0 0 0 2px #6366f1;
+        }
+
+        /* 강조 스타일 */
+        .under-1 { border-bottom: 2px solid #334155; }
+        .under-2 { border-bottom: 4px double #334155; }
+        .under-3 { border-bottom: 6px double #334155; box-shadow: 0 2px 0 #334155; }
+
+        /* 도구 상자 */
+        .mini-toolbar {
+            position: absolute;
+            top: 2px;
+            right: 2px;
+            display: flex;
+            gap: 2px;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 2px;
+            border-radius: 4px;
+            opacity: 0;
+            transition: opacity 0.2s;
+            z-index: 10;
+        }
+        td:hover .mini-toolbar { opacity: 1; }
+
+        .tool-dot { width: 12px; height: 12px; border-radius: 2px; cursor: pointer; border: 1px solid #ddd; }
+        .tool-btn { font-size: 10px; padding: 0 4px; border-radius: 2px; background: #f1f5f9; cursor: pointer; color: #64748b; }
+
+        .export-mode .mini-toolbar, 
+        .export-mode .row-control, 
+        .export-mode .col-control {
+            display: none !important;
+        }
+
+        .btn-primary {
+            background-color: #1e293b;
+            color: #fff;
+            padding: 12px 24px;
+            border-radius: 8px;
+            font-weight: 600;
+            transition: all 0.2s;
+        }
+        .btn-primary:hover { background-color: #0f172a; }
+
+        .resizer {
+            position: absolute;
+            right: 0;
+            top: 0;
+            height: 100%;
+            width: 4px;
+            cursor: col-resize;
+            background: transparent;
+        }
+        .resizer:hover { background: #6366f1; }
+    </style>
+</head>
+<body>
+    <div id="app"></div>
+
+    <script type="text/babel">
+        const { useState, useRef, useEffect } = React;
+
+        function App() {
+            const [mode, setMode] = useState('input');
+            const [rawText, setRawText] = useState('');
+            const [isExporting, setIsExporting] = useState(false);
+            const [data, setData] = useState({
+                title: '업무 보고서',
+                widths: [],
+                headers: [],
+                rows: []
+            });
+
+            const captureRef = useRef(null);
+
+            const handleStart = () => {
+                const lines = rawText.trim().split('\n').filter(l => l.trim());
+                const matrix = lines.length > 0 ? lines.map(l => l.split(/[,|\t]/).map(v => v.trim())) : [['구분', '내용']];
+                const colCount = Math.max(...matrix.map(m => m.length));
+                
+                const headers = ['NO'];
+                for(let i=0; i<colCount; i++) headers.push(String.fromCharCode(65 + i));
+
+                const rows = matrix.map((r, i) => {
+                    const row = [{ text: String(i+1), color: '', line: 0 }, ...r.map(v => ({ text: v, color: '', line: 0 }))];
+                    while(row.length < headers.length) row.push({ text: '', color: '', line: 0 });
+                    return row;
+                });
+
+                setData({ title: '제목을 입력하세요', widths: headers.map(() => 200), headers, rows });
+                setMode('edit');
+            };
+
+            const updateCell = (r, c, key, val) => {
+                const next = [...data.rows];
+                next[r][c][key] = val;
+                setData(prev => ({ ...prev, rows: next }));
+            };
+
+            const downloadImage = async () => {
+                setIsExporting(true);
+                setTimeout(async () => {
+                    const canvas = await html2canvas(captureRef.current, { scale: 2, backgroundColor: '#ffffff' });
+                    const link = document.createElement('a');
+                    link.href = canvas.toDataURL('image/png');
+                    link.download = `${data.title}.png`;
+                    link.click();
+                    setIsExporting(false);
+                }, 100);
+            };
+
+            const addRow = () => {
+                const newRow = data.headers.map((_, i) => ({ text: i === 0 ? String(data.rows.length + 1) : '', color: '', line: 0 }));
+                setData(prev => ({ ...prev, rows: [...prev.rows, newRow] }));
+            };
+
+            const adjustWidth = (idx, delta) => {
+                const next = [...data.widths];
+                next[idx] = Math.max(100, next[idx] + delta);
+                setData(prev => ({ ...prev, widths: next }));
+            };
+
+            if (mode === 'input') {
+                return (
+                    <div className="max-w-2xl mx-auto mt-20 p-6 glass-panel">
+                        <h2 className="text-xl font-bold mb-4 text-slate-800">데이터 입력</h2>
+                        <textarea 
+                            className="w-full h-48 p-4 border rounded-lg mb-4 outline-none focus:border-indigo-500 font-medium"
+                            placeholder="내용을 쉼표(,)로 구분해서 적어주세요.&#10;예: 날짜, 업무명, 비고"
+                            value={rawText}
+                            onChange={e => setRawText(e.target.value)}
+                        />
+                        <button onClick={handleStart} className="w-full btn-primary">도표 만들기</button>
+                    </div>
+                );
+            }
+
+            return (
+                <div className={`p-4 md:p-10 ${isExporting ? 'export-mode' : ''}`}>
+                    <div className="max-w-6xl mx-auto">
+                        <div className="flex justify-between items-center mb-6 no-export">
+                            <button onClick={() => setMode('input')} className="text-sm font-bold text-slate-400">← 다시 작성</button>
+                            <button onClick={downloadImage} className="btn-primary shadow-lg flex items-center gap-2">저장하기</button>
+                        </div>
+
+                        <div ref={captureRef} className="glass-panel p-8 bg-white">
+                            <input 
+                                className="w-full text-3xl font-black text-center mb-10 outline-none border-b border-transparent focus:border-slate-100"
+                                value={data.title}
+                                onChange={e => setData(prev => ({ ...prev, title: e.target.value }))}
+                            />
+
+                            <div className="table-container">
+                                <table className="main-table">
+                                    <colgroup>
+                                        {data.widths.map((w, i) => <col key={i} style={{ width: w }} />)}
+                                    </colgroup>
+                                    <thead>
+                                        <tr className="col-control">
+                                            {data.headers.map((_, i) => (
+                                                <th key={i} className="p-2">
+                                                    {i !== 0 && (
+                                                        <button className="text-[10px] bg-white border px-2 py-1 rounded" onClick={() => {
+                                                            const nh = data.headers.filter((_, idx) => idx !== i);
+                                                            const nw = data.widths.filter((_, idx) => idx !== i);
+                                                            const nr = data.rows.map(r => r.filter((_, idx) => idx !== i));
+                                                            setData(prev => ({ ...prev, headers: nh, widths: nw, rows: nr }));
+                                                        }}>삭제</button>
+                                                    )}
+                                                </th>
+                                            ))}
+                                        </tr>
+                                        <tr>
+                                            {data.headers.map((h, i) => (
+                                                <th key={i} style={i === 0 ? { width: '60px' } : {}}>
+                                                    <input 
+                                                        className="w-full bg-transparent border-none text-center font-bold py-3 outline-none"
+                                                        value={h}
+                                                        onChange={e => {
+                                                            const next = [...data.headers];
+                                                            next[i] = e.target.value;
+                                                            setData(prev => ({ ...prev, headers: next }));
+                                                        }}
+                                                    />
+                                                    <div className="resizer" onMouseDown={e => {
+                                                        const startX = e.pageX;
+                                                        const onMove = (me) => adjustWidth(i, me.pageX - startX);
+                                                        const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+                                                        window.addEventListener('mousemove', onMove);
+                                                        window.addEventListener('mouseup', onUp);
+                                                    }} />
+                                                </th>
+                                            ))}
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {data.rows.map((row, rIdx) => (
+                                            <tr key={rIdx}>
+                                                {row.map((cell, cIdx) => (
+                                                    <td key={cIdx} style={{ backgroundColor: cell.color || (cIdx === 0 ? '#f8fafc' : 'transparent') }}>
+                                                        <textarea 
+                                                            className={`auto-expand-textarea ${cell.line ? `under-${cell.line}` : ''} ${cIdx === 0 ? 'font-bold text-slate-400 text-xs' : ''}`}
+                                                            value={cell.text}
+                                                            onChange={e => updateCell(rIdx, cIdx, 'text', e.target.value)}
+                                                            onInput={e => {
+                                                                e.target.style.height = 'auto';
+                                                                e.target.style.height = e.target.scrollHeight + 'px';
+                                                            }}
+                                                        />
+                                                        {cIdx === 0 && (
+                                                            <div className="row-control text-center pb-2">
+                                                                <button onClick={() => {
+                                                                    const next = data.rows.filter((_, idx) => idx !== rIdx).map((r, idx) => { r[0].text = String(idx+1); return r; });
+                                                                    setData(prev => ({ ...prev, rows: next }));
+                                                                }} className="text-[9px] text-red-400 underline no-export">삭제</button>
+                                                            </div>
+                                                        )}
+                                                        {cIdx !== 0 && (
+                                                            <div className="mini-toolbar no-export">
+                                                                <div className="tool-dot bg-red-100" onClick={() => updateCell(rIdx, cIdx, 'color', '#fef2f2')}></div>
+                                                                <div className="tool-dot bg-blue-100" onClick={() => updateCell(rIdx, cIdx, 'color', '#eff6ff')}></div>
+                                                                <div className="tool-dot bg-green-100" onClick={() => updateCell(rIdx, cIdx, 'color', '#f0fdf4')}></div>
+                                                                <div className="tool-dot bg-white" onClick={() => updateCell(rIdx, cIdx, 'color', '')}></div>
+                                                                <div className="tool-btn" onClick={() => updateCell(rIdx, cIdx, 'line', 1)}>1</div>
+                                                                <div className="tool-btn" onClick={() => updateCell(rIdx, cIdx, 'line', 2)}>2</div>
+                                                                <div className="tool-btn" onClick={() => updateCell(rIdx, cIdx, 'line', 3)}>3</div>
+                                                                <div className="tool-btn" onClick={() => updateCell(rIdx, cIdx, 'line', 0)}>X</div>
+                                                            </div>
+                                                        )}
+                                                    </td>
+                                                ))}
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div className="mt-4 flex gap-2 no-export">
+                                <button onClick={addRow} className="text-sm font-bold text-indigo-600 px-4 py-2 border border-indigo-100 rounded-lg hover:bg-indigo-50">+ 줄 추가</button>
+                                <button onClick={() => {
+                                    const label = String.fromCharCode(64 + data.headers.length);
+                                    setData(prev => ({
+                                        ...prev,
+                                        headers: [...prev.headers, label],
+                                        widths: [...prev.widths, 200],
+                                        rows: prev.rows.map(r => [...r, { text: '', color: '', line: 0 }])
+                                    }));
+                                }} className="text-sm font-bold text-indigo-600 px-4 py-2 border border-indigo-100 rounded-lg hover:bg-indigo-50">+ 칸 추가</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('app'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
